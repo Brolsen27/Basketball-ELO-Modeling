@@ -13,6 +13,7 @@ from datetime import date
 
 from validate_games import validate, reconcile, sample_games, CURRENT_TEAMS
 from pull_nba_games import reshape_with_stats, reshape
+from nba_elo import run_elo, expected_home_win
 
 TEAMS = sorted(CURRENT_TEAMS)
 TODAY_DONE = date(2023, 6, 1)        # after the 2022-23 season: everything is "complete"
@@ -271,6 +272,66 @@ def test_reshape_counts_what_it_drops():
     assert stats["unfinished_rows_dropped"] == 1
     assert stats["unmatched_rows_dropped"] >= 2
     assert len(out) == stats["games_out"] == 1230 - 2
+
+
+# ---------- neutral-site games (regression test from real API output) ----------
+REAL_NEUTRAL_ROWS = [
+    # GAME_DATE, MATCHUP, TEAM, PTS  (both rows of a neutral-site game share one MATCHUP string)
+    ("2024-11-02", "MIA @ WAS", "WAS", 98), ("2024-11-02", "MIA @ WAS", "MIA", 118),
+    ("2024-12-14", "ATL @ MIL", "MIL", 110), ("2024-12-14", "ATL @ MIL", "ATL", 102),
+    ("2024-12-14", "HOU @ OKC", "OKC", 111), ("2024-12-14", "HOU @ OKC", "HOU", 96),
+    ("2025-01-23", "SAS @ IND", "SAS", 140), ("2025-01-23", "SAS @ IND", "IND", 110),
+    ("2025-01-25", "IND @ SAS", "IND", 136), ("2025-01-25", "IND @ SAS", "SAS", 98),
+]
+
+
+def _neutral_raw() -> pd.DataFrame:
+    rows, gid = [], {}
+    for d, m, team, pts in REAL_NEUTRAL_ROWS:
+        gid.setdefault((d, m), f"00224{len(gid):05d}")
+        rows.append(dict(GAME_ID=gid[(d, m)], GAME_DATE=d, SEASON=2024, MATCHUP=m,
+                         TEAM_ABBREVIATION=team, PTS=pts))
+    return pd.DataFrame(rows)
+
+
+def test_neutral_site_games_are_kept_and_flagged():
+    out, stats = reshape_with_stats(_neutral_raw())
+    assert len(out) == 5 and stats["neutral_games"] == 5
+    assert stats["unmatched_rows_dropped"] == 0
+    assert (out["neutral"] == 1).all()
+    row = out[out.date == "2024-11-02"].iloc[0]          # "MIA @ WAS": WAS is the designated home team
+    assert (row.home_team, row.away_team, row.home_pts, row.away_pts) == ("WAS", "MIA", 98, 118)
+    row = out[out.date == "2025-01-25"].iloc[0]          # "IND @ SAS": SAS is the designated home team
+    assert (row.home_team, row.away_team, row.home_pts, row.away_pts) == ("SAS", "IND", 98, 136)
+
+
+def test_normal_and_neutral_games_mixed():
+    df = make_season()
+    raw = pd.concat([_raw_from(df), _neutral_raw().assign(GAME_ID=lambda x: "NEUT" + x.GAME_ID)], ignore_index=True)
+    out, stats = reshape_with_stats(raw)
+    assert len(out) == 1230 + 5
+    assert int(out["neutral"].sum()) == 5 and stats["unmatched_rows_dropped"] == 0
+
+
+def test_neutral_flag_validation():
+    df = make_season()
+    df["neutral"] = 0
+    assert status_of(run(df), "Neutral-site flag") == "PASS"
+    df.loc[0, "neutral"] = 7
+    assert status_of(run(df), "Neutral-site flag") == "FAIL"
+
+
+def test_elo_gives_no_home_bonus_in_neutral_games():
+    assert abs(expected_home_win(1500, 1500, 0) - 0.5) < 1e-9
+    assert expected_home_win(1500, 1500) > 0.6
+    base = pd.DataFrame([(pd.Timestamp("2024-11-02"), 2024, "WAS", "MIA", 98, 118)],
+                        columns=["date", "season", "home_team", "away_team", "home_pts", "away_pts"])
+    normal, _ = run_elo(base)
+    neutral, _ = run_elo(base.assign(neutral=1))
+    assert neutral.p_home[0] == 0.5 and normal.p_home[0] > 0.6
+    # a column named neutral that is all zeros must not change anything
+    zero, _ = run_elo(base.assign(neutral=0))
+    assert zero.p_home[0] == normal.p_home[0]
 
 
 if __name__ == "__main__":

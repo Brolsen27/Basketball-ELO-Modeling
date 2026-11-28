@@ -21,6 +21,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from validate_games import validate, log_run
@@ -61,8 +62,10 @@ def reshape_with_stats(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     """Turn two rows per game (one per team) into one row per game, and count
     every row that gets dropped along the way.
 
-    MATCHUP looks like 'LAL vs. BOS' for the home team's row
-    and 'BOS @ LAL' for the away team's row.
+    Home and away come from the MATCHUP text: 'LAL vs. BOS' means LAL is home,
+    'BOS @ LAL' means LAL is home. Neutral-site games (international games, Cup
+    semifinals) show the SAME text on both rows (e.g. 'MIA @ WAS' twice), so they
+    are detected that way and flagged neutral=1 instead of being dropped.
     """
     stats = {"raw_rows": len(raw)}
     raw = raw.copy()
@@ -75,12 +78,19 @@ def reshape_with_stats(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     raw = raw.dropna(subset=["PTS"])
     stats["unfinished_rows_dropped"] = before - len(raw)
 
-    home = raw[raw["MATCHUP"].str.contains(r"vs\.", regex=True)]
-    away = raw[raw["MATCHUP"].str.contains("@", regex=False)]
-    stats["unrecognized_matchup_rows_dropped"] = len(raw) - len(home) - len(away)
+    parts = raw["MATCHUP"].str.extract(r"^\s*(\w+)\s+(vs\.|@)\s+(\w+)\s*$")
+    raw["_home"] = np.where(parts[1] == "vs.", parts[0], parts[2])
+    raw["_away"] = np.where(parts[1] == "vs.", parts[2], parts[0])
+    ok = parts[0].notna() & ((raw["TEAM_ABBREVIATION"] == raw["_home"]) | (raw["TEAM_ABBREVIATION"] == raw["_away"]))
+    stats["unrecognized_matchup_rows_dropped"] = int((~ok).sum())
+    raw = raw[ok]
 
+    is_home = raw["TEAM_ABBREVIATION"] == raw["_home"]
+    home, away = raw[is_home], raw[~is_home]
     games = home.merge(away, on="GAME_ID", suffixes=("_h", "_a"))
-    stats["unmatched_rows_dropped"] = len(home) + len(away) - 2 * len(games)
+    consistent = (games["_home_h"] == games["_home_a"]) & (games["_away_h"] == games["_away_a"])
+    stats["unmatched_rows_dropped"] = len(home) + len(away) - 2 * len(games) + 2 * int((~consistent).sum())
+    games = games[consistent]
 
     out = pd.DataFrame({
         "date": pd.to_datetime(games["GAME_DATE_h"]),
@@ -89,9 +99,11 @@ def reshape_with_stats(raw: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         "away_team": games["TEAM_ABBREVIATION_a"],
         "home_pts": games["PTS_h"].astype(int),
         "away_pts": games["PTS_a"].astype(int),
+        "neutral": (games["MATCHUP_h"] == games["MATCHUP_a"]).astype(int),
     })
-    out = out.sort_values("date").reset_index(drop=True)
+    out = out.sort_values("date", kind="stable").reset_index(drop=True)
     stats["games_out"] = len(out)
+    stats["neutral_games"] = int(out["neutral"].sum())
     return out, stats
 
 
@@ -119,7 +131,8 @@ if __name__ == "__main__":
           f"({dropped} rows dropped: {stats['duplicate_rows_dropped']} duplicates, "
           f"{stats['unfinished_rows_dropped']} unfinished, "
           f"{stats['unmatched_rows_dropped']} missing their opponent's row, "
-          f"{stats['unrecognized_matchup_rows_dropped']} unrecognized)\n")
+          f"{stats['unrecognized_matchup_rows_dropped']} unrecognized)")
+    print(f"{stats['neutral_games']} neutral-site game(s) flagged (no home-court bonus in Elo)\n")
 
     report = validate(games)
     report.print()

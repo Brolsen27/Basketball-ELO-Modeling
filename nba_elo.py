@@ -3,13 +3,13 @@ Simple NBA Elo model.
 
 Input CSV columns (one row per game, sorted or sortable by date):
     date, season, home_team, away_team, home_pts, away_pts
+Optional column:
+    neutral   1 for a neutral-site game (no home-court bonus), else 0
 
 Usage:
     python nba_elo.py games.csv
     python nba_elo.py            # runs on synthetic demo data
 """
-
-"""Test Push"""
 import sys
 import math
 import numpy as np
@@ -22,9 +22,10 @@ HOME_ADV = 100.0         # Elo points added to the home team's rating
 SEASON_CARRYOVER = 0.75  # fraction of rating kept between seasons (rest regresses to mean)
 
 
-def expected_home_win(home_elo: float, away_elo: float) -> float:
-    """Win probability for home team, including home-court advantage."""
-    diff = (home_elo + HOME_ADV) - away_elo
+def expected_home_win(home_elo: float, away_elo: float, home_adv: float = HOME_ADV) -> float:
+    """Win probability for the 'home' team, including home-court advantage.
+    Pass home_adv=0 for a neutral-site game."""
+    diff = (home_elo + home_adv) - away_elo
     return 1.0 / (1.0 + 10 ** (-diff / 400.0))
 
 
@@ -53,13 +54,16 @@ def run_elo(games: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         h = ratings.setdefault(g.home_team, START_ELO)
         a = ratings.setdefault(g.away_team, START_ELO)
 
-        p_home = expected_home_win(h, a)
+        # Neutral-site games (Paris, Mexico City, Cup semifinals) get no home bonus
+        adv = 0.0 if getattr(g, "neutral", 0) == 1 else HOME_ADV
+
+        p_home = expected_home_win(h, a, adv)
         preds.append(p_home)
 
         # Update
         home_won = 1.0 if g.home_pts > g.away_pts else 0.0
         margin = g.home_pts - g.away_pts
-        winner_diff = (h + HOME_ADV - a) if home_won else (a - h - HOME_ADV)
+        winner_diff = (h + adv - a) if home_won else (a - h - adv)
         shift = K * mov_multiplier(margin, winner_diff) * (home_won - p_home)
         ratings[g.home_team] = h + shift
         ratings[g.away_team] = a - shift

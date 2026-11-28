@@ -2,6 +2,7 @@
 Validation checks for games.csv (one row per game).
 
 Required columns: date, season, home_team, away_team, home_pts, away_pts
+Optional column:  neutral (1 = neutral-site game, 0 = normal)
 (season = the year the season STARTED, e.g. 2023 for 2023-24)
 
 Used three ways:
@@ -48,7 +49,7 @@ GAP_DAYS = 10                        # longest allowed stretch with no games lea
 GAP_DAYS_OVERRIDE = {2019: 150}      # COVID hiatus
 PTS_ERROR = (30, 200)                # impossible outside this range
 PTS_WARN = (70, 170)                 # unusual outside this range
-MARGIN_WARN = 60                     # record margin is 68
+MARGIN_WARN = 60                     # NBA record margin is 73 (MEM 152-79 OKC, 2021)
 STALE_DAYS = 3                       # in-season data older than this triggers a warning
 
 
@@ -327,6 +328,15 @@ def validate(games: pd.DataFrame, today: date | None = None) -> Report:
             (warns if early and n_teams < 30 else fails).append(f"{s}: {n_teams} teams (expected 30)")
     r.add("Referential integrity: 30 teams per season", _status(fails, warns),
           _fmt(fails + warns) if (fails or warns) else "30 teams in every season")
+
+    if "neutral" in games.columns:
+        flag = pd.to_numeric(games["neutral"], errors="coerce")
+        bad_flag = flag.isna() | ~flag.isin([0, 1])
+        if bad_flag.any():
+            r.add("Neutral-site flag", "FAIL", f"{int(bad_flag.sum())} rows where 'neutral' is not 0 or 1")
+        else:
+            r.add("Neutral-site flag", "PASS",
+                  f"{int((flag == 1).sum())} neutral-site game(s) flagged (Elo gives them no home bonus)")
 
     # ---------- PROCESS: does it keep working? ----------
     gaps = []
