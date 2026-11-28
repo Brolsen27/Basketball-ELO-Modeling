@@ -16,6 +16,8 @@ Every run is appended to validation_log.csv (rows loaded, dropped, errors, warni
 
 Status meanings:  PASS ok | WARN look at it | FAIL data is not safe to model | INFO context
 """
+from __future__ import annotations
+
 import sys
 import argparse
 from dataclasses import dataclass
