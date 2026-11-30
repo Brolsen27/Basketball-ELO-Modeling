@@ -18,7 +18,7 @@ import pandas as pd
 # ---- Tunable parameters (start here, then test changes on held-out seasons) ----
 START_ELO = 1500.0
 K = 20.0                 # how fast ratings move after each game
-HOME_ADV = 100.0         # Elo points added to the home team's rating
+HOME_ADV = 35.0         # Elo points added to the home team's rating
 SEASON_CARRYOVER = 0.75  # fraction of rating kept between seasons (rest regresses to mean)
 
 
