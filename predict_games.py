@@ -24,6 +24,21 @@ from nba_elo import run_elo, expected_home_win
 GAMES_FILE = "games.csv"
 LOG_FILE = "predictions_log.csv"
 
+def fmt_gap(gap: float) -> str:
+    """Signed percentage with no '-0.0%' artifacts."""
+    return f"{round(gap, 4) + 0.0:+.1%}"
+
+
+def pick_side(gap: float, home: str, away: str) -> str:
+    """Pick from the sign of the gap (model probability minus market price for the HOME side):
+    positive -> the model rates home higher than the market does -> home;
+    negative -> the model rates away higher than the market does -> away."""
+    gap = round(gap, 4)
+    if gap > 0:
+        return f"{home} (home)"
+    if gap < 0:
+        return f"{away} (away)"
+    return "none (gap is 0)"
 
 def predict(matchups: list[str]) -> None:
     games = pd.read_csv(GAMES_FILE, parse_dates=["date"])
@@ -46,7 +61,10 @@ def predict(matchups: list[str]) -> None:
         rows.append({"date": date.today().isoformat(), "home_team": home,
                      "away_team": away, "model_p": round(p, 4), "market_p": market,
                      "home_won": np.nan})
-
+        line1 = f"  "
+        if not np.isnan(market):
+            line1 += (f" | PICK: {pick_side(p - market, home, away)}")
+        print(line1)
     if rows:
         new = pd.DataFrame(rows)
         try:
