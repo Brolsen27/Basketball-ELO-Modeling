@@ -71,7 +71,7 @@ HOME:AWAY[:market_home_price]
 ### Elo (win probability)
 
 - Every team starts at 1500 and its rating moves after each game.
-- The home team gets a +100 Elo bonus when predicting.
+- The home team gets a +35 Elo bonus when predicting.
 - Updates are scaled by margin of victory, damped when a big favorite blows out a weak team.
 - Between seasons, ratings keep 75% of their distance from 1500 (rosters change).
 - Each prediction is made **before** the game is added to the ratings, so there is no leakage.
@@ -84,7 +84,7 @@ All are starting guesses, **not tuned on real data**.
 |---|---|---|
 | `START_ELO` | 1500 | Starting rating |
 | `K` | 20 | How fast ratings move |
-| `HOME_ADV` | 100 | Home bonus, in Elo points |
+| `HOME_ADV` | 35 | Home bonus, in Elo points |
 | `SEASON_CARRYOVER` | 0.75 | Share of rating kept between seasons |
 
 ## Data validation
